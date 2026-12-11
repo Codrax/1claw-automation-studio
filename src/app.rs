@@ -99,11 +99,14 @@ pub struct Cam {
     pub offset: egui::Vec2,
     pub zoom: f32,
     pub fit: bool,
+    /// the user panned or zoomed, so don't refit when the canvas resizes
+    pub user: bool,
+    pub last: egui::Vec2,
 }
 
 impl Default for Cam {
     fn default() -> Self {
-        Self { offset: egui::Vec2::ZERO, zoom: 1.0, fit: true }
+        Self { offset: egui::Vec2::ZERO, zoom: 1.0, fit: true, user: false, last: egui::Vec2::ZERO }
     }
 }
 

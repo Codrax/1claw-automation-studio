@@ -190,16 +190,22 @@ pub fn show(ui: &mut egui::Ui, sc: &Scheme, spec: &Spec, auto: Option<&Automatio
     }
     bmax.x = bmax.x.max(lay.width * COL + 30.0);
     let center = (bmin + bmax) / 2.0;
+    if !cam.user && (cam.last - rect.size()).length() > 1.0 {
+        cam.fit = true;
+    }
+    cam.last = rect.size();
     if cam.fit {
         cam.fit = false;
+        cam.user = false;
         let sz = bmax - bmin;
         cam.zoom = ((rect.width() - 60.0) / sz.x).min((rect.height() - 60.0) / sz.y).clamp(0.4, 1.15);
         cam.offset = Vec2::ZERO;
     }
 
     // pan / zoom
-    if resp.dragged() {
+    if resp.dragged() && resp.drag_delta() != Vec2::ZERO {
         cam.offset += resp.drag_delta();
+        cam.user = true;
     }
     if resp.hovered() {
         let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
@@ -211,6 +217,7 @@ pub fn show(ui: &mut egui::Ui, sc: &Scheme, spec: &Spec, auto: Option<&Automatio
                 cam.offset -= anchor * (nz / cam.zoom - 1.0);
             }
             cam.zoom = nz;
+            cam.user = true;
         }
     }
     if resp.double_clicked() {

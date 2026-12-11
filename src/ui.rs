@@ -215,9 +215,15 @@ fn header(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, a: &Automation) {
     });
 }
 
+/// keeps the url readable in one line: the automation id gets shortened
+fn short_url(u: &str, id: &str) -> String {
+    if id.len() > 12 { u.replace(id, &format!("{}…", &id[..8])) } else { u.to_string() }
+}
+
 fn webhook_row(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, a: &Automation) {
     let full = app.webhook_url.as_ref().filter(|(id, _)| *id == a.id).map(|(_, u)| u.clone());
     egui::Frame::new().fill(sc.surface_container).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(12, 4)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(RichText::new("🔗 POST").small().strong().color(sc.on_surface_variant));
             let shown = match &full {
@@ -225,11 +231,11 @@ fn webhook_row(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, a: &Automation) {
                 Some(u) => crate::api::mask_token(u),
                 None => crate::api::masked_webhook(&app.settings.base_url(), &a.id),
             };
-            ui.label(RichText::new(shown).monospace().color(sc.on_surface));
-            if let Some(scheme) = &a.webhook_signature_scheme {
-                chip(ui, sc, &format!("signed · {scheme}"), Role::Success);
-            }
-            right_row(ui, 32.0, |ui| {
+            let w = (ui.available_width() - if full.is_some() { 300.0 } else { 120.0 }).max(80.0);
+            ui.allocate_ui_with_layout(egui::vec2(w, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(short_url(&shown, &a.id)).monospace().color(sc.on_surface)).truncate()).on_hover_text("the full URL is copied");
+            });
+            right_row(ui, 30.0, |ui| {
                 if ui.add(sc.text_button("🔄 Rotate", sc.primary)).on_hover_text("New token, the old URL stops working").clicked() {
                     app.confirm_rotate = true;
                 }
@@ -243,11 +249,14 @@ fn webhook_row(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, a: &Automation) {
                         app.webhook_reveal = !app.webhook_reveal;
                     }
                     ui.label(RichText::new("shown once").small().color(sc.tertiary));
-                } else {
-                    ui.label(RichText::new("token is only shown when created or rotated").small().color(sc.on_surface_variant));
+                } else if let Some(scheme) = &a.webhook_signature_scheme {
+                    chip(ui, sc, &format!("signed · {scheme}"), Role::Success);
                 }
             });
         });
+        if full.is_none() {
+            ui.label(RichText::new("1Claw only shows the token when it's created or rotated").small().color(sc.on_surface_variant));
+        }
     });
 }
 
@@ -337,9 +346,11 @@ fn canvas_tools(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, rect: egui::Rect)
         ui.horizontal(|ui| {
             if ui.add(sc.tonal("−")).clicked() {
                 app.cam.zoom = (app.cam.zoom / 1.2).max(0.3);
+                app.cam.user = true;
             }
             if ui.add(sc.tonal("+")).clicked() {
                 app.cam.zoom = (app.cam.zoom * 1.2).min(2.5);
+                app.cam.user = true;
             }
             if ui.add(sc.tonal("Fit")).clicked() {
                 app.cam.fit = true;
@@ -353,18 +364,9 @@ fn dry_banner(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, d: &crate::api::Dry
     let ran = d.steps.iter().filter(|s| s.skipped_by.is_none()).count();
     let (bg, fg) = if d.ok && d.error.is_none() { (sc.primary_container, sc.on_primary_container) } else { (sc.tertiary_container, sc.on_tertiary_container) };
     egui::Frame::new().fill(bg).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(RichText::new("🔍 Dry run").strong().color(fg));
-            let mut parts = vec![format!("{ran} of {} steps on the path", d.steps.len())];
-            if d.parks > 0 {
-                parts.push(format!("{} park{}", d.parks, if d.parks == 1 { "" } else { "s" }));
-            }
-            if let Some(c) = d.budget.get("estimated_cost_cents").and_then(Value::as_i64) {
-                let cap = d.budget.get("max_cost_cents").and_then(Value::as_i64).map(|m| format!(" / {m}¢ cap")).unwrap_or_default();
-                parts.push(format!("~{c}¢{cap}"));
-            }
-            parts.push(if d.warnings.is_empty() { "no warnings".into() } else { format!("{} warning(s)", d.warnings.len()) });
-            ui.label(RichText::new(parts.join(" · ")).color(fg));
             right_row(ui, 30.0, |ui| {
                 if ui.add(sc.text_button("✖ Clear", fg)).clicked() {
                     app.dry = None;
@@ -372,12 +374,26 @@ fn dry_banner(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, d: &crate::api::Dry
                 if ui.add(sc.text_button("⟳ Again", fg)).clicked() {
                     app.dry_run();
                 }
-                ui.add(egui::TextEdit::singleline(&mut app.dry_input).font(egui::TextStyle::Monospace).desired_width(170.0).hint_text("trigger input {}"))
+                let w = (ui.available_width() - 8.0).clamp(60.0, 200.0);
+                ui.add(egui::TextEdit::singleline(&mut app.dry_input).font(egui::TextStyle::Monospace).desired_width(w).hint_text("trigger input {}"))
                     .on_hover_text("Simulated trigger payload, seen as {{trigger.*}}");
             });
         });
+        let mut parts = vec![format!("{ran} of {} steps on the path", d.steps.len())];
+        if d.parks > 0 {
+            parts.push(format!("{} park{}", d.parks, if d.parks == 1 { "" } else { "s" }));
+        }
+        if let Some(c) = d.budget.get("estimated_cost_cents").and_then(Value::as_i64) {
+            let cap = d.budget.get("max_cost_cents").and_then(Value::as_i64).map(|m| format!(" of a {m}¢ cap")).unwrap_or_default();
+            parts.push(format!("~{c}¢{cap}"));
+        }
+        parts.push(if d.warnings.is_empty() { "no warnings".into() } else { format!("{} warning(s)", d.warnings.len()) });
+        ui.add(egui::Label::new(RichText::new(parts.join(" · ")).small().color(fg)).wrap());
         for w in d.warnings.iter().take(3) {
-            ui.label(RichText::new(format!("⚠ {w}")).small().color(fg));
+            ui.add(egui::Label::new(RichText::new(format!("⚠ {w}")).small().color(fg)).wrap());
+        }
+        if let Some(e) = &d.error {
+            ui.add(egui::Label::new(RichText::new(format!("✖ {e}")).small().color(fg)).wrap());
         }
     });
     ui.add_space(6.0);
@@ -571,8 +587,9 @@ fn step_editor(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, i: usize) {
     for key in keys {
         let field = cat.as_ref().and_then(|t| t.fields.iter().find(|f| f.name == key));
         let required = field.is_some_and(|f| f.required);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
-            section(ui, sc, &format!("{}{}", key.to_uppercase(), if required { " *" } else { "" }));
+            ui.label(RichText::new(format!("{}{}", key.to_uppercase(), if required { " *" } else { "" })).small().strong().color(sc.primary));
             if !required {
                 right_row(ui, 20.0, |ui| {
                     if ui.add(sc.text_button("✖", sc.on_surface_variant)).on_hover_text("remove field").clicked() {
@@ -965,26 +982,25 @@ fn parked_banner(app: &mut App, ui: &mut egui::Ui, sc: &Scheme, r: &Run, spec: &
     let at = r.paused_at_step.unwrap_or(0).max(0) as usize;
     let label = spec.steps.get(at).map(|s| spec::label(s, at)).unwrap_or_default();
     let fg = sc.on_tertiary_container;
-    egui::Frame::new().fill(sc.tertiary_container).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+    egui::Frame::new().fill(sc.tertiary_container).corner_radius(CornerRadius::same(14)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let what = match r.paused_reason.as_deref() {
+            Some("wait_until") => format!("⏳ Waiting at step {at}, \"{label}\""),
+            Some("callback") => format!("🔗 Waiting for a callback at step {at}, \"{label}\""),
+            _ => format!("✋ Waiting for approval at step {at}, \"{label}\""),
+        };
+        ui.add(egui::Label::new(RichText::new(what).strong().color(fg)).wrap());
+        if let Some(exp) = &r.paused_expires_at {
+            ui.label(RichText::new(format!("the clock is stopped · times out {}", run::ago(exp))).small().color(fg));
+        }
         ui.horizontal(|ui| {
-            let what = match r.paused_reason.as_deref() {
-                Some("wait_until") => format!("⏳ Waiting at step {at} \"{label}\""),
-                Some("callback") => format!("🔗 Waiting for a callback at step {at} \"{label}\""),
-                _ => format!("✋ Waiting for approval at step {at} \"{label}\""),
-            };
-            ui.label(RichText::new(what).strong().color(fg));
-            if let Some(exp) = &r.paused_expires_at {
-                ui.label(RichText::new(format!("times out {}", run::ago(exp))).small().color(fg));
+            if r.status == "awaiting_approval" && ui.add(sc.filled("✔  Approve & resume")).clicked() {
+                app.approve_dlg = Some(r.id.clone());
+                app.approve_payload.clear();
             }
-            right_row(ui, 34.0, |ui| {
-                if r.status == "awaiting_approval" && ui.add(sc.filled("✔  Approve & resume")).clicked() {
-                    app.approve_dlg = Some(r.id.clone());
-                    app.approve_payload.clear();
-                }
-                if ui.add(sc.text_button("Cancel run", sc.error)).clicked() {
-                    app.cancel(r.id.clone());
-                }
-            });
+            if ui.add(sc.text_button("Cancel run", sc.error)).clicked() {
+                app.cancel(r.id.clone());
+            }
         });
     });
     ui.add_space(6.0);
@@ -1446,6 +1462,9 @@ fn preset_card(ui: &mut egui::Ui, sc: &Scheme, icon: &str, title: &str, desc: &s
     let ic = egui::pos2(rect.left() + 24.0, rect.center().y);
     p.text(ic, egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(16.0), sc.primary);
     let clip = p.with_clip_rect(rect.shrink(4.0));
+    // arrows in preset names don't exist in the default fonts
+    let title = title.replace('→', "->");
+    let desc = desc.replace('→', "->");
     clip.text(egui::pos2(rect.left() + 46.0, rect.center().y - 9.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), sc.on_surface);
     clip.text(egui::pos2(rect.left() + 46.0, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, desc, egui::FontId::proportional(11.5), sc.on_surface_variant);
     clip.text(egui::pos2(rect.right() - 12.0, rect.center().y - 9.0), egui::Align2::RIGHT_CENTER, meta, egui::FontId::monospace(11.0), sc.on_surface_variant);
